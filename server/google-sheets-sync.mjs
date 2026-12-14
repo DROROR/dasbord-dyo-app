@@ -182,8 +182,11 @@ async function syncSheet() {
     const phone = get('phone_number')
     if (!name || !phone) { skipped += 1; return [] }
     // The id column is Meta's own lead id, unique across tabs, so a lead that
-    // appears in a newer tab is still recognised as the same row.
-    const externalId = get('id') || createHash('sha256').update(`${title}|${get('created_time')}|${get('email')}|${phone}|${offset + 2}`).digest('hex')
+    // appears in a newer tab is still recognised as the same row. Rows typed in
+    // by hand carry free text there ("העתקה ידנית 13.12" on several rows), so
+    // only a real Meta id is trusted as the key.
+    const metaId = /^l:\d+$/.test(get('id')) ? get('id') : ''
+    const externalId = metaId || createHash('sha256').update(`${title}|${get('created_time')}|${get('email')}|${phone}|${offset + 2}`).digest('hex')
     return [{
       sheet_row_key: `google:${sheetId}:${externalId}`,
       name,
