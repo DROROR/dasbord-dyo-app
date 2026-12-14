@@ -6,7 +6,9 @@ const HOST = '127.0.0.1'
 const PORT = Number(process.env.GOOGLE_SHEETS_SYNC_PORT || 3003)
 const SUPABASE_URL = process.env.SUPABASE_URL
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY
-const SHEET_ID = process.env.GOOGLE_SHEET_ID
+// Comma separated: the client copies the lead form into new spreadsheets, and
+// every one of them is read, each row keyed by the sheet it came from.
+const SHEET_IDS = String(process.env.GOOGLE_SHEET_ID || '').split(',').map(id => id.trim()).filter(Boolean)
 const SHEET_TAB = process.env.GOOGLE_SHEET_TAB_NAME
 const SHEETS_SCOPE = 'https://www.googleapis.com/auth/spreadsheets.readonly'
 const SYNC_INTERVAL_MS = Number(process.env.GOOGLE_SHEET_SYNC_INTERVAL_MS || 300_000)
@@ -53,7 +55,7 @@ function sendJson(response, status, body) {
 }
 
 function configured() {
-  return Boolean(SUPABASE_URL && SERVICE_KEY && SHEET_ID && SHEET_TAB && googleCredentialsConfigured())
+  return Boolean(SUPABASE_URL && SERVICE_KEY && SHEET_IDS.length && SHEET_TAB && googleCredentialsConfigured())
 }
 
 function coldConfigured() {
@@ -126,9 +128,9 @@ function resolveHeaders(headerRow) {
 }
 
 /** Every tab title in the lead spreadsheet; the configured one if that fails. */
-async function sheetTabTitles(token) {
+async function sheetTabTitles(token, sheetId) {
   try {
-    const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(SHEET_ID)}?fields=sheets.properties.title`, {
+    const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=sheets.properties.title`, {
       headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000),
     })
     if (!response.ok) throw new Error(`metadata read failed (${response.status})`)
@@ -140,9 +142,9 @@ async function sheetTabTitles(token) {
   }
 }
 
-async function tabRows(token, title) {
+async function tabRows(token, sheetId, title) {
   const range = encodeURIComponent(`${title}!A:Q`)
-  const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(SHEET_ID)}/values/${range}?majorDimension=ROWS`, {
+  const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}/values/${range}?majorDimension=ROWS`, {
     headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000),
   })
   if (!response.ok) throw new Error(`Google Sheets read failed (${response.status})`)
@@ -160,19 +162,21 @@ async function syncSheet() {
   let skipped = 0
   const tabsRead = []
   const leadRows = []
-  for (const title of await sheetTabTitles(token)) {
-    const rows = await tabRows(token, title)
-    if (rows.length < 2) continue
-    const index = resolveHeaders(rows[0])
-    if (!index) continue
-    tabsRead.push(title)
-    for (const row of rows.slice(1)) leadRows.push({ row, index, title })
+  for (const sheetId of SHEET_IDS) {
+    for (const title of await sheetTabTitles(token, sheetId)) {
+      const rows = await tabRows(token, sheetId, title)
+      if (rows.length < 2) continue
+      const index = resolveHeaders(rows[0])
+      if (!index) continue
+      tabsRead.push(title)
+      for (const row of rows.slice(1)) leadRows.push({ row, index, title, sheetId })
+    }
   }
   // Every tab failing the header check means the sheet itself changed shape —
   // the same error the single-tab version raised, rather than a silent zero.
   if (!tabsRead.length) throw new Error(`Missing sheet headers: ${REQUIRED_HEADERS.join(', ')}`)
 
-  const leads = leadRows.flatMap(({ row, index, title }, offset) => {
+  const leads = leadRows.flatMap(({ row, index, title, sheetId }, offset) => {
     const get = header => (index[header] === undefined ? '' : String(row[index[header]] ?? '').trim())
     const name = get('full_name')
     const phone = get('phone_number')
@@ -181,7 +185,7 @@ async function syncSheet() {
     // appears in a newer tab is still recognised as the same row.
     const externalId = get('id') || createHash('sha256').update(`${title}|${get('created_time')}|${get('email')}|${phone}|${offset + 2}`).digest('hex')
     return [{
-      sheet_row_key: `google:${SHEET_ID}:${externalId}`,
+      sheet_row_key: `google:${sheetId}:${externalId}`,
       name,
       client_name: name,
       phone,
@@ -205,6 +209,10 @@ async function syncSheet() {
   const exclusionsResponse = await fetch(`${SUPABASE_URL}/rest/v1/lead_sync_exclusions?select=sheet_row_key&limit=5000`, { headers: adminHeaders() })
   if (!exclusionsResponse.ok) throw new Error('Could not load permanently deleted leads')
   const excluded = new Set((await exclusionsResponse.json()).map(row => row.sheet_row_key))
+  // The same Meta lead id in a copied spreadsheet is the same deleted lead.
+  const rowIdOf = key => String(key).split(':').slice(2).join(':')
+  const excludedRowIds = new Set([...excluded].map(rowIdOf))
+  const isExcluded = lead => excluded.has(lead.sheet_row_key) || excludedRowIds.has(rowIdOf(lead.sheet_row_key))
 
   // Who was deleted on purpose, by person rather than by row id. The sheet
   // still holds the row each exclusion was made against, so their phone and
@@ -212,7 +220,7 @@ async function syncSheet() {
   // exclusion ever recorded is covered.
   const excludedIdentities = new Set()
   for (const lead of leads) {
-    if (!excluded.has(lead.sheet_row_key)) continue
+    if (!isExcluded(lead)) continue
     for (const identity of identitiesOf(lead)) excludedIdentities.add(identity)
   }
 
@@ -228,7 +236,7 @@ async function syncSheet() {
   let duplicates = 0
   for (const lead of leads) {
     if (existing.has(lead.sheet_row_key)) { existingCount += 1; continue }
-    if (excluded.has(lead.sheet_row_key)) { excludedCount += 1; continue }
+    if (isExcluded(lead)) { excludedCount += 1; continue }
     const identities = identitiesOf(lead)
     // Deleted on purpose, and back under a new form id: stay deleted.
     if (identities.some(identity => excludedIdentities.has(identity))) { excludedCount += 1; continue }
