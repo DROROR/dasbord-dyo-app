@@ -11,6 +11,43 @@ const NOTIFY_TICKET_DEPLOYED_URL = process.env.NOTIFY_TICKET_DEPLOYED_URL
 const SEND_TICKET_MESSAGE_URL = process.env.SEND_TICKET_MESSAGE_URL
 const GET_TICKET_MESSAGES_URL = process.env.GET_TICKET_MESSAGES_URL
 const DEPLOY_SECRET = process.env.DEPLOY_SECRET
+const API_TICKET_WEBHOOKS_URL = process.env.API_TICKET_WEBHOOKS_URL
+const API_PLATFORM_CONTENT_URL = process.env.API_PLATFORM_CONTENT_URL
+const API_WEBHOOK_SECRET = process.env.API_WEBHOOK_SECRET
+
+const isApiAppId = appId => typeof appId === 'string' && /^[a-f0-9]{24}$/i.test(appId.trim())
+
+const FIREBASE_TICKET_URLS = {
+  deployed: NOTIFY_TICKET_DEPLOYED_URL,
+  'send-message': SEND_TICKET_MESSAGE_URL,
+  'get-messages': GET_TICKET_MESSAGES_URL,
+}
+
+function ticketTarget(action, appId) {
+  if (isApiAppId(appId)) {
+    if (!API_TICKET_WEBHOOKS_URL || !API_WEBHOOK_SECRET) return null
+    return { url: `${API_TICKET_WEBHOOKS_URL.replace(/\/$/, '')}/${action}`, secret: API_WEBHOOK_SECRET }
+  }
+  const url = FIREBASE_TICKET_URLS[action]
+  if (!url || !DEPLOY_SECRET) return null
+  return { url, secret: DEPLOY_SECRET }
+}
+
+async function relay(response, target, body, timeoutMs = 30_000) {
+  const upstream = await fetch(target.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-webhook-secret': target.secret },
+    body,
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  const data = Buffer.from(await upstream.arrayBuffer())
+  response.writeHead(upstream.status, {
+    'content-type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  })
+  return response.end(data)
+}
 
 // ── Who is calling ───────────────────────────────────────────────────────────
 //
@@ -176,7 +213,8 @@ const server = http.createServer(async (request, response) => {
   const isSendTicketMessage = request.method === 'POST' && request.url === '/send-ticket-message'
   const isGetTicketMessages = request.method === 'POST' && request.url === '/get-ticket-messages'
   const isGetTicketMessageStates = request.method === 'POST' && request.url === '/get-ticket-message-states'
-  if (!isClaudeRequest && !isDeployNotification && !isSendTicketMessage && !isGetTicketMessages && !isGetTicketMessageStates) {
+  const isSavePlatformContent = request.method === 'POST' && request.url === '/save-platform-content'
+  if (!isClaudeRequest && !isDeployNotification && !isSendTicketMessage && !isGetTicketMessages && !isGetTicketMessageStates && !isSavePlatformContent) {
     return sendJson(response, 404, { error: 'Not found' })
   }
 
@@ -193,42 +231,24 @@ const server = http.createServer(async (request, response) => {
     const rawBody = await readBody(request)
     const parsedBody = JSON.parse(rawBody.toString('utf8'))
 
+    if (isSavePlatformContent) {
+      if (!API_PLATFORM_CONTENT_URL || !API_WEBHOOK_SECRET) return sendJson(response, 503, { error: 'API platform content is not configured' })
+      return relay(response, { url: API_PLATFORM_CONTENT_URL, secret: API_WEBHOOK_SECRET }, rawBody)
+    }
+
     if (isDeployNotification) {
-      if (!NOTIFY_TICKET_DEPLOYED_URL || !DEPLOY_SECRET) return sendJson(response, 503, { error: 'Deployment notification is not configured' })
-      const upstream = await fetch(NOTIFY_TICKET_DEPLOYED_URL, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-webhook-secret': DEPLOY_SECRET },
-        body: rawBody,
-        signal: AbortSignal.timeout(30_000),
-      })
-      const body = Buffer.from(await upstream.arrayBuffer())
-      response.writeHead(upstream.status, {
-        'content-type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
-        'cache-control': 'no-store',
-        'x-content-type-options': 'nosniff',
-      })
-      return response.end(body)
+      const target = ticketTarget('deployed', parsedBody && parsedBody.app_id)
+      if (!target) return sendJson(response, 503, { error: 'Deployment notification is not configured' })
+      return relay(response, target, rawBody)
     }
 
     if (isSendTicketMessage) {
-      if (!SEND_TICKET_MESSAGE_URL || !DEPLOY_SECRET) return sendJson(response, 503, { error: 'Ticket messaging is not configured' })
-      const upstream = await fetch(SEND_TICKET_MESSAGE_URL, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-webhook-secret': DEPLOY_SECRET },
-        body: rawBody,
-        signal: AbortSignal.timeout(30_000),
-      })
-      const body = Buffer.from(await upstream.arrayBuffer())
-      response.writeHead(upstream.status, {
-        'content-type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
-        'cache-control': 'no-store',
-        'x-content-type-options': 'nosniff',
-      })
-      return response.end(body)
+      const target = ticketTarget('send-message', parsedBody && parsedBody.app_id)
+      if (!target) return sendJson(response, 503, { error: 'Ticket messaging is not configured' })
+      return relay(response, target, rawBody)
     }
 
     if (isGetTicketMessageStates) {
-      if (!GET_TICKET_MESSAGES_URL || !DEPLOY_SECRET) return sendJson(response, 503, { error: 'Ticket messaging is not configured' })
       const wanted = parsedBody && Array.isArray(parsedBody.tickets) ? parsedBody.tickets : []
       const jobs = []
       const seen = new Set()
@@ -256,10 +276,12 @@ const server = http.createServer(async (request, response) => {
         while (cursor < misses.length) {
           const job = misses[cursor]
           cursor += 1
+          const target = ticketTarget('get-messages', job.appId)
+          if (!target) continue
           try {
-            const upstream = await fetch(GET_TICKET_MESSAGES_URL, {
+            const upstream = await fetch(target.url, {
               method: 'POST',
-              headers: { 'content-type': 'application/json', 'x-webhook-secret': DEPLOY_SECRET },
+              headers: { 'content-type': 'application/json', 'x-webhook-secret': target.secret },
               body: JSON.stringify({ app_id: job.appId, ticket_id: job.ticketId }),
               signal: AbortSignal.timeout(20_000),
             })
@@ -279,10 +301,11 @@ const server = http.createServer(async (request, response) => {
     }
 
     if (isGetTicketMessages) {
-      if (!GET_TICKET_MESSAGES_URL || !DEPLOY_SECRET) return sendJson(response, 503, { error: 'Ticket messaging is not configured' })
-      const upstream = await fetch(GET_TICKET_MESSAGES_URL, {
+      const target = ticketTarget('get-messages', parsedBody && parsedBody.app_id)
+      if (!target) return sendJson(response, 503, { error: 'Ticket messaging is not configured' })
+      const upstream = await fetch(target.url, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-webhook-secret': DEPLOY_SECRET },
+        headers: { 'content-type': 'application/json', 'x-webhook-secret': target.secret },
         body: rawBody,
         signal: AbortSignal.timeout(30_000),
       })

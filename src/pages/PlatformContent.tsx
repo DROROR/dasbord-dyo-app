@@ -149,12 +149,23 @@ async function apiFetch(packageId: string): Promise<PlatformContent> {
 
 async function apiSave(packageId: string, content: PlatformContent): Promise<void> {
   const body = JSON.stringify({ packageId, content })
-  const res = await fetch(`${CF_BASE}/savePlatformContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-webhook-secret': SECRET },
-    body,
-  })
-  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const [firebase, api] = await Promise.all([
+    fetch(`${CF_BASE}/savePlatformContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-webhook-secret': SECRET },
+      body,
+    }),
+    fetch('/api/claude/save-platform-content', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    }),
+  ])
+  const failed = [
+    !firebase.ok && `Firebase apps (HTTP ${firebase.status})`,
+    !api.ok && `API apps (HTTP ${api.status})`,
+  ].filter(Boolean)
+  if (failed.length) throw new Error(`Not saved for ${failed.join(' and ')}`)
 }
 
 // When saving from All Packages, push translations to each individual package.
