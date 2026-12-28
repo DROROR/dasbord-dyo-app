@@ -16,6 +16,7 @@ import { AddLeadModal } from '../components/leads/AddLeadModal'
 import { LeadCalendar } from '../components/leads/LeadCalendar'
 import { getAllLeads, getLeadHistory, addLeadHistory, updateLeadPipelineStatus } from '../lib/leadHistory'
 import { LeadHistoryPanel } from '../components/leads/LeadHistoryPanel'
+import { VclLeadPanel } from '../components/leads/VclLeadPanel'
 import { FollowUpTaskRow } from '../components/leads/FollowUpTaskRow'
 import { FOLLOW_UP_CALL_DAYS, FOLLOW_UP_CHANGED_EVENT, completeFollowUpTask, createCallback, getFollowUpTasks, pauseFollowUp, resumeFollowUp, startFollowUp, stopFollowUp, type DbLeadFollowUpTask } from '../lib/leadFollowUp'
 import { useAuth } from '../hooks/useAuth'
@@ -28,7 +29,7 @@ type ActiveStatus = Exclude<LeadStatus, 'archived'>
 type LeadType     = 'has_course' | 'producing'
 type LeadSource   = 'Facebook' | 'Instagram' | 'Website' | 'Manual'
 type FollowUpTone = 'friendly' | 'professional' | 'urgent'
-type ModalTab     = 'details' | 'whatsapp' | 'followup'
+type ModalTab     = 'details' | 'vcl' | 'whatsapp' | 'followup'
 type StatsRange   = 'all' | 'today' | 'yesterday' | 'week' | '30d'
 
 interface ChatMessage { from: 'us' | 'lead'; text: string; time: string }
@@ -790,6 +791,7 @@ function LeadModal({ lead, onClose, onUpdate, onAddHistory, onDelete, canEdit, c
 
   const MODAL_TABS: Array<{ id: ModalTab; label: string }> = [
     { id: 'details', label: t('פרטים', 'Details') },
+    ...(lead.sheetRowKey?.startsWith('vcl:') ? [{ id: 'vcl' as const, label: 'VCL' }] : []),
     { id: 'whatsapp', label: 'WhatsApp'    },
     { id: 'followup', label: t('תזכורת חזרה', 'Follow-up reminder') },
   ]
@@ -944,6 +946,7 @@ function LeadModal({ lead, onClose, onUpdate, onAddHistory, onDelete, canEdit, c
             />
           )}
           {tab === 'details' && <LeadHistoryPanel entries={lead.history} canEdit={canEdit} onAdd={(kind, body, occurredAt) => onAddHistory(lead.id, kind, body, occurredAt)} onNotRelevant={canEdit && archivedStatus && lead.pipelineStatusId !== archivedStatus.id ? () => changePipelineStatus(archivedStatus.id) : undefined} />}
+          {tab === 'vcl' && lead.sheetRowKey && <VclLeadPanel leadKey={lead.sheetRowKey.slice(4)} />}
           {/* ── WhatsApp ── */}
           {tab === 'whatsapp' && (
             <div>
