@@ -1,5 +1,5 @@
 import { useRef, useState, useEffect } from 'react'
-import { Bell, Search, PanelRight, X, Check, AlertTriangle, MessageSquare, Code, Palette, RotateCcw, Clock, Send, Globe, ExternalLink, UserPlus, ListChecks, Moon, Sun, Users, ListTodo, FileText, Video, Loader2 } from 'lucide-react'
+import { Bell, Search, PanelRight, X, Check, AlertTriangle, MessageSquare, Code, Palette, RotateCcw, Clock, Send, Globe, ExternalLink, UserPlus, ListChecks, Moon, Sun, Users, ListTodo, FileText, Video, Loader2, Smartphone } from 'lucide-react'
 import { useNotifications } from '../../contexts/NotificationContext'
 import { requestTaskFocus, requestClientFocus, requestLeadFocus, requestDocFocus } from '../../lib/focusTarget'
 import { useAuth } from '../../hooks/useAuth'
@@ -14,6 +14,7 @@ import { GoogleMeetIcon } from '../meetings/GoogleMeetIcon'
 import { countdownText, meetingStage, meetingTimeInZone, msUntil, MEETING_ZONES } from '../../lib/meetings'
 import { meetingNotificationsAllowed, notifyMeeting, playMeetingBeep } from '../../lib/meetingAlerts'
 import { FollowUpReminder } from '../leads/FollowUpReminder'
+import { VCL_ORIGIN } from '../../lib/vclLeads'
 
 const PAGE_TITLES: Record<string, { he: string; en: string }> = {
   dashboard:   { he: 'לוח בקרה',    en: 'Dashboard' },
@@ -285,6 +286,21 @@ export function Topbar({ activePage, onToggleSidebar, onNavigate }: Props) {
 
       {/* Left: Search + Notifications + Avatar */}
       <div className="relative z-10 flex items-center gap-2">
+        {activePage === 'leads' && (
+          <>
+            <a
+              href={`${VCL_ORIGIN}/sales/`}
+              target="_blank"
+              rel="noreferrer"
+              title={t('דמואים ולידים של VCL', 'VCL demos and leads')}
+              className="flex h-9 items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 font-semibold text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50"
+            >
+              <Smartphone size={17} />
+              <span className="hidden text-xs sm:inline">{t('מכירות', 'Sales')}</span>
+            </a>
+            {canSeeMeetings && <span className="h-6 w-px bg-gray-200" aria-hidden="true" />}
+          </>
+        )}
         {/* Team meetings — opens Google Meet. First in the row, and a labelled
             button rather than one more grey icon, because this is the one
             control in the top bar that is time-critical. */}
