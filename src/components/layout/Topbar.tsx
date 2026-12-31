@@ -15,6 +15,7 @@ import { countdownText, meetingStage, meetingTimeInZone, msUntil, MEETING_ZONES 
 import { meetingNotificationsAllowed, notifyMeeting, playMeetingBeep } from '../../lib/meetingAlerts'
 import { FollowUpReminder } from '../leads/FollowUpReminder'
 import { VCL_ORIGIN } from '../../lib/vclLeads'
+import { supabase } from '../../lib/supabase'
 
 const PAGE_TITLES: Record<string, { he: string; en: string }> = {
   dashboard:   { he: 'לוח בקרה',    en: 'Dashboard' },
@@ -292,6 +293,12 @@ export function Topbar({ activePage, onToggleSidebar, onNavigate }: Props) {
               href={`${VCL_ORIGIN}/sales/`}
               target="_blank"
               rel="noreferrer"
+              onClick={async event => {
+                event.preventDefault()
+                const { data } = await supabase.auth.getSession()
+                const token = data.session?.access_token
+                window.open(`${VCL_ORIGIN}/sales/${token ? `#planner=${encodeURIComponent(token)}` : ''}`, '_blank', 'noopener,noreferrer')
+              }}
               title={t('כל הלידים והדמואים של VCL עם קישור, ושליחה ללקוח בוואטסאפ', 'All VCL leads and demos with their links, and sending them to the client on WhatsApp')}
               className="flex h-9 items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 font-semibold text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50"
             >
