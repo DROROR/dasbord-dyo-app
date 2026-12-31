@@ -292,11 +292,11 @@ export function Topbar({ activePage, onToggleSidebar, onNavigate }: Props) {
               href={`${VCL_ORIGIN}/sales/`}
               target="_blank"
               rel="noreferrer"
-              title={t('דמואים ולידים של VCL', 'VCL demos and leads')}
+              title={t('כל הדמואים של VCL עם קישור, ושליחת הדמו ללקוח בוואטסאפ', 'All VCL demos with their links, and sending a demo to the client on WhatsApp')}
               className="flex h-9 items-center gap-2 rounded-lg border border-gray-200 bg-white px-2.5 font-semibold text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50"
             >
               <Smartphone size={17} />
-              <span className="hidden text-xs sm:inline">{t('מכירות', 'Sales')}</span>
+              <span className="hidden text-xs sm:inline">{t('שליחת דמו ללקוח', 'Send demo to client')}</span>
             </a>
             {canSeeMeetings && <span className="h-6 w-px bg-gray-200" aria-hidden="true" />}
           </>
